@@ -1,4 +1,4 @@
--- ZEZ Blox Fruits Script (Full Features + Light String Encoding + Co-Admin Panel + Cloudflare Worker + Auto Farm Level & Raid)
+-- ZEZ Blox Fruits Script (Completed & Hardened)
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -8,7 +8,6 @@ local Lighting = game:GetService("Lighting")
 local HttpService = game:GetService("HttpService")
 local TweenService = game:GetService("TweenService")
 
--- فك تشفير خفيف للنصوص الحساسة (متوافق مع Delta)
 local function decodeBytes(tbl)
 	local out = table.create(#tbl)
 	for i = 1, #tbl do
@@ -22,14 +21,14 @@ local function s(bytes)
 	return ok and res or ""
 end
 
-local ADMIN_NAME = s({77,111,104,97,109,101,100,95,55,55,55,55,50,50}) -- Mohamed_777722
-local DEFAULT_PASSWORD = s({75,73,78,71}) -- KING
+local ADMIN_NAME = s({77,111,104,97,109,101,100,95,55,55,55,55,50,50})
+local DEFAULT_PASSWORD = s({75,73,78,71})
 local API_BASE = s({104,116,116,112,115,58,47,47,122,101,122,45,97,117,116,104,45,97,112,105,46,97,104,109,101,100,102,97,119,113,121,54,51,46,119,111,114,107,101,114,115,46,100,101,118})
-local ADMIN_TOKEN = s({90,69,90,95,65,100,109,105,110,95,57,57,56,49}) -- ZEZ_Admin_9981
+local ADMIN_TOKEN = s({90,69,90,95,65,100,109,105,110,95,57,57,56,49})
 
 local INITIAL_CO_ADMINS = {
-	[s({65,104,109,101,100,50,51,53,107,49,50,51})] = true, -- Ahmed235k123
-	[s({69,108,115,104,97,98,97,104,95,50,51})] = true, -- Elshabah_23
+	[s({65,104,109,101,100,50,51,53,107,49,50,51})] = true,
+	[s({69,108,115,104,97,98,97,104,95,50,51})] = true,
 }
 
 local SESSION_FILE = "ZEZ_AuthSession.json"
@@ -39,16 +38,16 @@ local player = Players.LocalPlayer
 local isAdmin = (player.Name == ADMIN_NAME)
 local camera = Workspace.CurrentCamera
 
-local vim = nil
-pcall(function() vim = game:GetService("VirtualInputManager") end)
-
-local fireprompt = fireproximityprompt or function() end
-local fireclick = fireclickdetector or function() end
-local firetouch = firetouchinterest or function() end
+local fireprompt = (type(fireproximityprompt) == "function" and fireproximityprompt) or function() end
+local fireclick = (type(fireclickdetector) == "function" and fireclickdetector) or function() end
+local firetouch = (type(firetouchinterest) == "function" and firetouchinterest) or function() end
 
 local MAX_BOAT_SPEED, ICON_SIZE = 600, 44
 local scriptUnloaded, connections = false, {}
-local function trackConn(c) connections[#connections + 1] = c; return c end
+local function trackConn(c)
+	connections[#connections + 1] = c
+	return c
+end
 
 local function readJsonFile(path)
 	if type(isfile) == "function" and type(readfile) == "function" then
@@ -83,11 +82,19 @@ do
 end
 local function saveCoAdminsLocal() writeJsonFile(CO_ADMIN_FILE, CO_ADMIN_NAMES) end
 
+local function getRequestFunc()
+	if type(request) == "function" then return request end
+	if type(http_request) == "function" then return http_request end
+	if type(http) == "table" and type(http.request) == "function" then return http.request end
+	if type(syn) == "table" and type(syn.request) == "function" then return syn.request end
+	return nil
+end
+
 local function httpRequest(opts)
-	local reqFunc = (type(request) == "function" and request)
-		or (type(http_request) == "function" and http_request)
-		or (syn and type(syn.request) == "function" and syn.request)
-	if not reqFunc then return false, nil, "No HTTP function" end
+	local reqFunc = getRequestFunc()
+	if type(reqFunc) ~= "function" then
+		return false, nil, "No HTTP function"
+	end
 
 	local ok, res = pcall(reqFunc, {
 		Url = opts.Url,
@@ -95,22 +102,31 @@ local function httpRequest(opts)
 		Headers = opts.Headers or {},
 		Body = opts.Body,
 	})
-	if not ok or type(res) ~= "table" then return false, nil, tostring(res) end
-
-	local code = tonumber(res.StatusCode) or 0
-	if code < 200 or code >= 300 then return false, nil, "HTTP " .. tostring(code) end
-
-	local decoded = nil
-	if type(res.Body) == "string" and #res.Body > 0 then
-		local dok, parsed = pcall(function() return HttpService:JSONDecode(res.Body) end)
-		decoded = dok and parsed or res.Body
+	if not ok or type(res) ~= "table" then
+		return false, nil, tostring(res)
 	end
-	return true, decoded, nil
+
+	local code = tonumber(res.StatusCode or res.Status or 0) or 0
+	if code < 200 or code >= 300 then
+		return false, nil, "HTTP " .. tostring(code)
+	end
+
+	local body = res.Body
+	if type(body) == "string" and #body > 0 then
+		local dok, parsed = pcall(function() return HttpService:JSONDecode(body) end)
+		return true, (dok and parsed or body), nil
+	end
+	return true, nil, nil
 end
 
 local function apiCheckBanned(uid)
-	local ok, data = httpRequest({ Url = string.format("%s/check?userId=%s", API_BASE, tostring(uid)), Method = "GET" })
-	if ok and type(data) == "table" then return data.banned == true, data.reason end
+	local ok, data = httpRequest({
+		Url = string.format("%s/check?userId=%s", API_BASE, tostring(uid)),
+		Method = "GET",
+	})
+	if ok and type(data) == "table" then
+		return data.banned == true, data.reason
+	end
 	return false, nil
 end
 
@@ -120,7 +136,11 @@ local function apiRecordUser(uid, name)
 			Url = API_BASE .. "/register",
 			Method = "POST",
 			Headers = { ["Content-Type"] = "application/json" },
-			Body = HttpService:JSONEncode({ userId = uid, name = name, lastSeen = os.date("!%Y-%m-%dT%H:%M:%SZ") }),
+			Body = HttpService:JSONEncode({
+				userId = uid,
+				name = name,
+				lastSeen = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+			}),
 		})
 	end)
 end
@@ -131,7 +151,9 @@ local function apiFetchUsers()
 		Method = "GET",
 		Headers = { ["Authorization"] = "Bearer " .. ADMIN_TOKEN },
 	})
-	if ok and type(data) == "table" and type(data.users) == "table" then return true, data.users, nil end
+	if ok and type(data) == "table" and type(data.users) == "table" then
+		return true, data.users, nil
+	end
 	return false, {}, err or "Failed to load users"
 end
 
@@ -140,8 +162,14 @@ local function apiSetBan(uid, shouldBan, reason)
 	local ok, _, err = httpRequest({
 		Url = API_BASE .. endpoint,
 		Method = "POST",
-		Headers = { ["Content-Type"] = "application/json", ["Authorization"] = "Bearer " .. ADMIN_TOKEN },
-		Body = HttpService:JSONEncode({ userId = tostring(uid), reason = reason or "Banned by admin" }),
+		Headers = {
+			["Content-Type"] = "application/json",
+			["Authorization"] = "Bearer " .. ADMIN_TOKEN,
+		},
+		Body = HttpService:JSONEncode({
+			userId = tostring(uid),
+			reason = reason or "Banned by admin",
+		}),
 	})
 	return ok, err
 end
@@ -151,8 +179,15 @@ local function apiSetCoAdmin(uid, name, shouldBeCoAdmin)
 	local ok, _, err = httpRequest({
 		Url = API_BASE .. endpoint,
 		Method = "POST",
-		Headers = { ["Content-Type"] = "application/json", ["Authorization"] = "Bearer " .. ADMIN_TOKEN },
-		Body = HttpService:JSONEncode({ userId = tostring(uid), name = tostring(name), coAdmin = shouldBeCoAdmin == true }),
+		Headers = {
+			["Content-Type"] = "application/json",
+			["Authorization"] = "Bearer " .. ADMIN_TOKEN,
+		},
+		Body = HttpService:JSONEncode({
+			userId = tostring(uid),
+			name = tostring(name),
+			coAdmin = shouldBeCoAdmin == true,
+		}),
 	})
 	return ok, err
 end
@@ -176,15 +211,12 @@ local state = {
 	autoFarmLevel = false, autoFarmRaid = false, raidElement = "Flame",
 }
 
-local lastAttack, lastPvpScan, lastBoatScan, lastEspScan, lastBanCheck = 0, 0, 0, 0, 0
-local targetIndex, currentPvpTarget, cachedBoatSeat = 0, nil, nil
+local lastAttack, lastBoatScan, lastEspScan = 0, 0, 0
+local currentPvpTarget, cachedBoatSeat = nil, nil
 local isLoggedIn, isBannedLocked = false, false
 
--- Farm & Raid runtime state
 local activeTween = nil
 local currentSea = "Sea1"
-local inRaid = false
-local farmCurKey, farmKillCount, farmKillReq, farmPrevAlive = nil, 0, 8, nil
 
 local QUEST_SEA1 = {
 	{ id = "BanditQuest1",  tier = 1, level = 1,   mob = "Bandit",              kills = 5 },
@@ -291,8 +323,9 @@ local function flyTo(pos, speed)
 	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 	if not root or not pos then return end
 	local dist = (root.Position - pos).Magnitude
-	local spd = math.max(speed or 160, 1)
-	local dur = math.clamp(dist / spd, 0.05, 90)
+	if dist < 6 then return end
+	local spd = math.max(speed or 220, 1)
+	local dur = math.clamp(dist / spd, 0.05, 60)
 	cancelTween()
 	local tw = TweenService:Create(root, TweenInfo.new(dur, Enum.EasingStyle.Linear), { CFrame = CFrame.new(pos) })
 	activeTween = tw
@@ -327,85 +360,77 @@ local function getBestQuest()
 	return best
 end
 
-local function findNearestEnemy(nameFilter, maxRange)
+local function collectEnemies(nameFilter, maxRange)
 	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 	local folder = Workspace:FindFirstChild("Enemies")
-	if not (root and folder) then return nil end
-	local best, bestD = nil, maxRange or math.huge
+	if not (root and folder) then return {} end
+	local list = {}
 	for _, m in ipairs(folder:GetChildren()) do
 		if (not nameFilter) or (string.lower(m.Name) == string.lower(nameFilter)) then
 			local hum = m:FindFirstChildOfClass("Humanoid")
 			local hrp = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
 			if hum and hum.Health > 0 and hrp then
 				local d = (hrp.Position - root.Position).Magnitude
-				if d < bestD then best, bestD = m, d end
-			end
-		end
-	end
-	return best
-end
-
-local function hitEnemyOnce(enemy)
-	if not enemy then return end
-	local char = player.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	local hrp = enemy:FindFirstChild("HumanoidRootPart") or enemy.PrimaryPart
-	if not hrp then return end
-
-	local tool = char and char:FindFirstChildOfClass("Tool")
-	if not tool and hum then
-		local bp = player:FindFirstChild("Backpack")
-		if bp then
-			for _, t in ipairs(bp:GetChildren()) do
-				if t:IsA("Tool") and not string.find(t.Name, "Microchip", 1, true) then
-					pcall(function() hum:EquipTool(t) end)
-					break
+				if d <= (maxRange or math.huge) then
+					list[#list + 1] = { model = m, hrp = hrp, dist = d }
 				end
 			end
 		end
 	end
+	table.sort(list, function(a, b) return a.dist < b.dist end)
+	return list
+end
 
-	local net = ReplicatedStorage:FindFirstChild("Modules")
-	net = net and net:FindFirstChild("Net")
-	if net then
-		local regAtk, regHit = net:FindFirstChild("RE/RegisterAttack"), net:FindFirstChild("RE/RegisterHit")
-		if regAtk then pcall(function() regAtk:FireServer(0.4) end) end
-		if regHit then pcall(function() regHit:FireServer(hrp, { { enemy, hrp } }) end) end
-	end
-	if tool then pcall(function() tool:Activate() end) end
+local function findNearestEnemy(nameFilter, maxRange)
+	local list = collectEnemies(nameFilter, maxRange)
+	return list[1] and list[1].model or nil
 end
 
 local function isRaidChip(t)
-	return t:IsA("Tool") and (string.find(t.Name, "Microchip", 1, true) or string.find(tostring(t:GetAttribute("OriginalName") or ""), "Microchip", 1, true))
+	return t:IsA("Tool") and (
+		string.find(t.Name, "Microchip", 1, true)
+		or string.find(tostring(t:GetAttribute("OriginalName") or ""), "Microchip", 1, true)
+	)
 end
 
-local function findRaidChip()
-	for _, pool in ipairs({ player.Character, player:FindFirstChild("Backpack") }) do
-		if pool then
-			for _, t in ipairs(pool:GetChildren()) do
-				if isRaidChip(t) then return t end
+local function equipWeaponIfNeeded()
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not (char and hum) then return nil end
+	local tool = char:FindFirstChildOfClass("Tool")
+	if tool and not isRaidChip(tool) then return tool end
+	local bp = player:FindFirstChild("Backpack")
+	if bp then
+		for _, t in ipairs(bp:GetChildren()) do
+			if t:IsA("Tool") and not isRaidChip(t) then
+				pcall(function() hum:EquipTool(t) end)
+				return t
 			end
 		end
 	end
-	return nil
+	return tool
 end
 
-local function equipRaidChip()
-	local char = player.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if char then
-		for _, t in ipairs(char:GetChildren()) do
-			if isRaidChip(t) then return true end
+local function attackTargets(targets)
+	if #targets == 0 then return end
+	local tool = equipWeaponIfNeeded()
+	local net = ReplicatedStorage:FindFirstChild("Modules")
+	net = net and net:FindFirstChild("Net")
+	if net then
+		local regAtk = net:FindFirstChild("RE/RegisterAttack")
+		local regHit = net:FindFirstChild("RE/RegisterHit")
+		if regAtk then pcall(function() regAtk:FireServer(0.4) end) end
+		if regHit then
+			local payload = {}
+			local limit = state.multiTarget and math.min(#targets, state.maxTargets) or 1
+			for i = 1, limit do
+				local entry = targets[i]
+				payload[#payload + 1] = { entry.model, entry.hrp }
+			end
+			pcall(function() regHit:FireServer(targets[1].hrp, payload) end)
 		end
 	end
-	local chip = findRaidChip()
-	if not (hum and chip) then return false end
-	for _ = 1, 4 do
-		pcall(function() hum:EquipTool(chip) end)
-		if char and char:FindFirstChild(chip.Name) then return true end
-		task.wait(0.15)
-	end
-	return false
+	if tool then pcall(function() tool:Activate() end) end
 end
 
 local function triggerAround(pos, radius)
@@ -427,33 +452,10 @@ local function triggerAround(pos, radius)
 	return count
 end
 
-local FRUIT_KEYWORDS = {
-	"bomb", "spike", "chop", "spring", "kil", "spin", "bird", "smoke", "flame",
-	"ice", "sand", "dark", "diamond", "light", "rubber", "barrier", "magma",
-	"quake", "buddha", "love", "spider", "sound", "phoenix", "portal", "rumble",
-	"pain", "blizzard", "gravity", "mammoth", "trex", "dough", "shadow", "venom",
-	"control", "gas", "spirit", "leopard", "kitsune", "yeti", "dragon"
-}
-
-local function isFruitTool(tool)
-	if not tool or not tool:IsA("Tool") then return false end
-	if tool:GetAttribute("FruitName") ~= nil or tool:GetAttribute("IsFruit") == true then return true end
-	local lower = string.lower(tool.Name)
-	if string.find(lower, "fruit", 1, true) then return true end
-	for _, fname in ipairs(FRUIT_KEYWORDS) do
-		if string.find(lower, fname, 1, true)
-			and not string.find(lower, "talon", 1, true)
-			and not string.find(lower, "storm", 1, true) then
-			return true
-		end
-	end
-	return false
-end
-
 local function getGuiParent()
 	if type(gethui) == "function" then
 		local ok, h = pcall(gethui)
-		if ok and h then return h end
+		if ok and typeof(h) == "Instance" then return h end
 	end
 	return player:FindFirstChildOfClass("PlayerGui") or player:WaitForChild("PlayerGui", 5)
 end
@@ -468,6 +470,15 @@ pcall(function()
 	local plat = Workspace:FindFirstChild("KingWaterPlatform")
 	if plat then plat:Destroy() end
 end)
+
+local waterPlatform = Instance.new("Part")
+waterPlatform.Name = "KingWaterPlatform"
+waterPlatform.Size = Vector3.new(14, 1, 14)
+waterPlatform.Anchored = true
+waterPlatform.CanCollide = false
+waterPlatform.Transparency = 1
+waterPlatform.Position = Vector3.new(0, -500, 0)
+waterPlatform.Parent = Workspace
 
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name, screenGui.ResetOnSpawn, screenGui.IgnoreGuiInset, screenGui.DisplayOrder = "ZezFastAttackGui", false, true, 999999
@@ -697,7 +708,7 @@ end
 refreshTabs()
 for name, t in pairs(tabs) do bindClick(t, function() state.activeTab = name; refreshTabs() end) end
 
--- FARM (Auto Farm Level & Auto Farm Raid)
+-- FARM
 local farmPage = pages["FARM"]
 local farmStatusLbl = Instance.new("TextLabel")
 farmStatusLbl.Size, farmStatusLbl.Position, farmStatusLbl.BackgroundColor3, farmStatusLbl.BorderSizePixel =
@@ -749,7 +760,7 @@ makeToggle(attackPage, "Auto-Face NPC", 114, 30, 14, state.autoFace, function(b)
 makeSlider(attackPage, 152, 62, 0.02, 0.50, 0.01, state.attackDelay, function(v) return string.format("Attack Delay: %.2fs / 0.50s", v) end, function(v) state.attackDelay = v end)
 makeSlider(attackPage, 222, 62, 10, 300, 5, state.attackRange, function(v) return string.format("Attack Range: %d / 300", v) end, function(v) state.attackRange = v end)
 
--- ESP Players
+-- ESP
 local function getBodyAimPart(character)
 	if not character then return nil end
 	return character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso") or character:FindFirstChild("HumanoidRootPart") or character:FindFirstChild("Head")
@@ -783,8 +794,6 @@ local function updateEsp(myRoot)
 					lbl.Name, lbl.Size, lbl.BackgroundTransparency, lbl.TextStrokeTransparency, lbl.Font, lbl.TextSize =
 						"Label", UDim2.new(1, 0, 1, 0), 1, 0.2, Enum.Font.Code, 13
 					lbl.Parent = bill
-				else
-					bill.MaxDistance = math.huge
 				end
 				local lbl = bill:FindFirstChild("Label")
 				if lbl then
@@ -827,6 +836,7 @@ makeToggle(qualityPage, "Anti-Lag", 8, 44, 15, false, function(b)
 	task.spawn(function()
 		local desc = Workspace:GetDescendants()
 		for i = 1, #desc do
+			if scriptUnloaded then break end
 			local v = desc[i]
 			if v:IsA("BasePart") then v.Material, v.Reflectance = Enum.Material.SmoothPlastic, 0
 			elseif v:IsA("Decal") or v:IsA("Texture") then v.Transparency = 1
@@ -842,7 +852,7 @@ qInfo.Size, qInfo.Position, qInfo.BackgroundColor3, qInfo.BorderSizePixel = UDim
 qInfo.Text, qInfo.TextWrapped, qInfo.TextColor3, qInfo.Font, qInfo.TextSize = "Instant-Boot Ultra-Lite Anti-Lag.", true, Color3.fromRGB(185, 185, 185), Enum.Font.SourceSans, 14
 qInfo.Parent = qualityPage; round(qInfo, 8)
 
--- ADMIN PANEL (Co-Admin + Ban)
+-- ADMIN PANEL
 if isAdmin and pages["ADMIN"] then
 	local adminPage = pages["ADMIN"]
 	local refreshBtn = Instance.new("TextButton")
@@ -947,15 +957,44 @@ if isAdmin and pages["ADMIN"] then
 end
 
 local function disableActiveFeatures()
-	for k in pairs(state) do if type(state[k]) == "boolean" then state[k] = false end end
+	state.fastAttack = false
+	state.walkOnWater = false
+	state.boatSpeedEnabled = false
+	state.camAimbot = false
+	state.espPlayers = false
+	state.autoFarmLevel = false
+	state.autoFarmRaid = false
 	currentPvpTarget = nil
 	cancelTween()
 	clearEsp()
 	styleToggle(autoLevelBtn, false, "Auto Farm Level")
 	styleToggle(autoRaidBtn, false, "Auto Farm Raid")
-	local plat = Workspace:FindFirstChild("KingWaterPlatform")
-	if plat then plat.CanCollide = false end
+	waterPlatform.CanCollide = false
+	waterPlatform.Position = Vector3.new(0, -500, 0)
 end
+
+local function unloadScript()
+	scriptUnloaded = true
+	disableActiveFeatures()
+	for _, c in ipairs(connections) do
+		pcall(function() c:Disconnect() end)
+	end
+	table.clear(connections)
+	pcall(function() waterPlatform:Destroy() end)
+	pcall(function() screenGui:Destroy() end)
+end
+
+makeConfirmBtn("Yes", 0.06, Color3.fromRGB(155, 24, 40), Color3.new(1, 1, 1), unloadScript)
+makeConfirmBtn("No", 0.52, Color3.fromRGB(36, 36, 42), Color3.new(1, 1, 1), function()
+	confirmFrame.Visible = false
+	refreshTabs()
+end)
+
+bindClick(unloadBtn, function()
+	if not isLoggedIn or isBannedLocked then return end
+	confirmFrame.Visible = not confirmFrame.Visible
+	refreshTabs()
+end)
 
 local function lockAsBanned(reason)
 	if isAdmin then return end
@@ -1011,7 +1050,10 @@ trackConn(UserInputService.InputChanged:Connect(function(i)
 		local d = Vector2.new(i.Position.X, i.Position.Y) - dragStart
 		if d.Magnitude > 10 then moved = true end
 		local vp = (camera and camera.ViewportSize) or Vector2.new(1280, 720)
-		zezButton.Position = UDim2.fromOffset(math.clamp(startPos.X.Offset + d.X, 8, math.max(8, vp.X - ICON_SIZE - 8)), math.clamp(startPos.Y.Offset + d.Y, 8, math.max(8, vp.Y - ICON_SIZE - 8)))
+		zezButton.Position = UDim2.fromOffset(
+			math.clamp(startPos.X.Offset + d.X, 8, math.max(8, vp.X - ICON_SIZE - 8)),
+			math.clamp(startPos.Y.Offset + d.Y, 8, math.max(8, vp.Y - ICON_SIZE - 8))
+		)
 		positionMainNearIcon()
 	end
 end))
@@ -1020,4 +1062,9 @@ trackConn(UserInputService.InputEnded:Connect(function(i)
 		local wasTap = not moved; dragging = false
 		if wasTap and os.clock() - lastToggle > 0.18 then
 			lastToggle = os.clock()
-			if isBannedLocked then banFrame.Visible = no
+			if isBannedLocked then
+				banFrame.Visible = not banFrame.Visible
+			elseif not isLoggedIn then
+				gateFrame.Visible = not gateFrame.Visible
+			else
+				mainFrame.Visib
